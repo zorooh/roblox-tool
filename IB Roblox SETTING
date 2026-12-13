@@ -1,0 +1,2121 @@
+--[[
+Liquid Glass v8 (Modified)
+* إطفاء كامل نظيف: يزيل الزجاج والصور ويرجع الخطوط وأزرار View/TP/Bang لشكل روبلوكس
+* إعادة تشغيل كاملة: يرجع كل شيء مع Customize
+* زر Bang ثالث جنب View و TP بدون قائمة، بنظام ON/OFF وخيارات سرعة صغيرة: 0.25x / 0.50x / 1x
+]]
+​-- 1) SERVICES / CLEANUP
+​local Players          = game:GetService("Players")
+local CoreGui          = game:GetService("CoreGui")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local GuiService       = game:GetService("GuiService")
+local Lighting         = game:GetService("Lighting")
+local RunService       = game:GetService("RunService")
+local HttpService      = game:GetService("HttpService")
+local StarterGui       = game:GetService("StarterGui")
+​local ENV = (getgenv and getgenv()) or _G
+if ENV.LG_Cleanup then pcall(ENV.LG_Cleanup) end
+​local alive = true
+local conns = {}
+local function bind(signal, fn)
+local c = signal:Connect(fn)
+table.insert(conns, c)
+return c
+end
+​local function getHost()
+local ok, h = pcall(function() return gethui and gethui() end)
+if ok and typeof(h) == "Instance" then return h end
+return CoreGui
+end
+local HOST = getHost()
+​local gui, customBtn, injectCustomize
+​-- 2) CONFIG + SAVE
+​local DIR  = "LiquidGlass"
+local FILE = DIR .. "/config_v8.json"
+local canFS = typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+local canAsset = canFS and typeof(getcustomasset) == "function"
+if canFS then
+pcall(function()
+if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(DIR)) then
+makefolder(DIR)
+end
+end)
+end
+​local DEFAULT = {
+Enabled   = true,
+Preset    = 1,
+Opacity   = 0.42,
+Radius    = 12,
+Rim       = 0.7,
+Stroke    = 0.9,
+Blur      = 12,
+TextTint  = true,
+Delta     = true,
+Motion    = true,
+Font      = 1,
+FontUrl   = "",
+-- الصور
+ImgUrl     = "",
+ImgAlpha   = 0.15,
+ImgScale   = 1,
+ImgTint    = false,
+ImgNetwork = "",
+ImgScript  = "",
+ImgMain    = "",
+ImgSide    = "",
+ImgFab     = "",
+TgNetwork  = true,
+TgScript   = true,
+TgMain     = true,
+TgSide     = true,
+TgFab      = true,
+-- ألوان
+Hue = 0.6, Sat = 0.5, Val = 0.5,
+CustomRim = false,
+RimHue    = 0.55,
+RimSat    = 0.6,
+RimVal    = 1.0,
+}
+​local CFG = {}
+for k, v in pairs(DEFAULT) do CFG[k] = v end
+​do
+local saved
+if canFS then
+pcall(function()
+if isfile(FILE) then saved = HttpService:JSONDecode(readfile(FILE)) end
+end)
+end
+if type(saved) == "table" then
+local src = type(saved.cfg) == "table" and saved.cfg or saved
+for k, v in pairs(src) do
+if DEFAULT[k] ~= nil and type(v) == type(DEFAULT[k]) then
+CFG[k] = v
+end
+end
+end
+end
+​local saveQueued = false
+local function save()
+if not canFS or saveQueued then return end
+saveQueued = true
+task.delay(0.5, function()
+saveQueued = false
+pcall(function()
+writefile(FILE, HttpService:JSONEncode({ cfg = CFG }))
+end)
+end)
+end
+​-- 3) PRESETS + FONTS
+​local C = Color3.fromRGB
+local function P(name, btn, panel, rim, text, sub, icon)
+return { name = name, btn = btn, panel = panel, rim = rim, text = text, sub = sub, icon = icon }
+end
+local PRESETS = {
+P("ثلجي",   C(30,38,60),    C(16,20,34),  C(215,230,255), C(242,246,255), C(190,203,230), C(225,235,255)),
+P("فاتح",   C(238,242,255), C(226,232,250), C(255,255,255), C(18,24,40),   C(48,58,86),    C(30,38,64)),
+P("أورورا", C(46,34,92),    C(22,16,52),  C(176,156,255), C(246,242,255), C(204,194,242), C(230,222,255)),
+P("وردي",   C(76,30,60),    C(42,16,36),  C(255,176,214), C(255,243,249), C(236,196,216), C(255,228,240)),
+P("نعناع",  C(18,62,58),    C(10,34,34),  C(150,255,232), C(236,255,250), C(180,226,216), C(214,255,244)),
+P("جرافيت", C(38,38,44),    C(18,18,22),  C(205,205,216), C(244,244,248), C(188,188,200), C(232,232,240)),
+}
+local CUSTOM_PRESET = #PRESETS + 1
+​local function getRimColor(baseRim)
+if CFG.CustomRim then
+return Color3.fromHSV(CFG.RimHue, CFG.RimSat, CFG.RimVal)
+end
+return baseRim
+end
+​local function customTheme()
+local h, s, v = CFG.Hue, CFG.Sat, CFG.Val
+local light = v > 0.82 and s < 0.45
+local baseRim = Color3.fromHSV(h, s * 0.3, 1)
+return {
+name  = "مخصص",
+btn   = Color3.fromHSV(h, s, v),
+panel = Color3.fromHSV(h, s, v * 0.62),
+rim   = getRimColor(baseRim),
+text  = light and C(18, 24, 40) or C(244, 247, 255),
+sub   = light and C(48, 58, 86) or C(196, 206, 230),
+icon  = light and C(30, 38, 64) or C(230, 236, 255),
+}
+end
+​local function theme()
+if CFG.Preset == CUSTOM_PRESET then return customTheme() end
+local base = PRESETS[CFG.Preset] or PRESETS[1]
+return {
+name = base.name, btn = base.btn, panel = base.panel, rim = getRimColor(base.rim),
+text = base.text, sub = base.sub, icon = base.icon,
+}
+end
+​local FONT_DEFS = {
+{ "Minecraft", "Arcade" }, { "Aggressive", "LuckiestGuy" }, { "Phonk", "GrenzeGotisch" },
+{ "Horror", "Creepster" }, { "Comic", "Bangers" }, { "Sci-Fi", "SciFi" },
+{ "Techno", "Michroma" }, { "Marker", "PermanentMarker" }, { "Retro", "SpecialElite" },
+{ "Rounded", "FredokaOne" }, { "Condensed", "Oswald" }, { "Military", "Sarpanch" },
+{ "Elegant", "Merriweather" }, { "Code", "Code" }, { "Clean", "GothamMedium" },
+{ "Black", "GothamBlack" }, { "Bold", "GothamBold" }, { "Nunito", "Nunito" },
+{ "Fantasy", "Fantasy" }, { "Antique", "Antique" }, { "Cartoon", "Cartoon" },
+{ "Handwrite", "IndieFlower" }, { "Kalam", "Kalam" }, { "Patrick", "PatrickHand" },
+{ "Amatic", "AmaticSC" }, { "Jura", "Jura" }, { "Ubuntu", "Ubuntu" },
+{ "Titillium", "TitilliumWeb" }, { "Mono", "RobotoMono" }, { "Bodoni", "Bodoni" },
+{ "Garamond", "Garamond" }, { "Highway", "Highway" }, { "Fondamento", "Fondamento" },
+{ "Balthazar", "Balthazar" }, { "Josefin", "JosefinSans" },
+}
+local FONTS = { { name = "الأصلي" } }
+for _, d in ipairs(FONT_DEFS) do
+local ok, e = pcall(function() return Enum.Font[d[2]] end)
+if ok and e then table.insert(FONTS, { name = d[1], face = Font.fromEnum(e) }) end
+end
+local CUSTOM_FONT = #FONTS + 1
+local customFace
+local function wantedFace()
+if not CFG.Enabled then return nil end
+if CFG.Font == CUSTOM_FONT then return customFace end
+local f = FONTS[CFG.Font]
+return f and f.face or nil
+end
+​-- 4) NET HELPERS
+​local statusLabels = {}
+local function setStatus(t)
+for _, l in ipairs(statusLabels) do l.Text = t end
+end
+local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+local function hash(s)
+local h = 5381
+for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+return string.format("%08x", h)
+end
+​local function normalizeDiscordUrl(url)
+url = trim(url)
+url = url:gsub("^https?://media%.discordapp%.net/attachments/", "https://cdn.discordapp.com/attachments/")
+return url
+end
+​local function httpGet(url)
+local headers = {
+["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+["Accept"] = "/",
+}
+local req = (syn and syn.request) or http_request or request or (http and http.request)
+if req then
+local ok, r = pcall(req, { Url = url, Method = "GET", Headers = headers })
+if ok and type(r) == "table" and (r.StatusCode == 200 or r.Success) and type(r.Body) == "string" and #r.Body > 0 then
+return r.Body
+end
+end
+local ok2, res = pcall(function() return game:HttpGet(url) end)
+if ok2 and type(res) == "string" and #res > 0 then return res end
+return nil
+end
+​local function fetchAsset(rawUrl)
+local url = normalizeDiscordUrl(rawUrl)
+local id = url:match("^rbxassetid://(%d+)") or url:match("^(%d+)")
+if id then return "rbxassetid://" .. id end
+if not url:match("^https?://") then return nil, "الرابط غير صالح" end
+if not canAsset then return nil, "المنفذ لا يدعم getcustomasset" end
+local data = httpGet(url)
+if not data then return nil, "فشل تحميل الصورة (تأكد من الرابط المباشر)" end
+if #data > 15 * 1024 * 1024 then return nil, "الصورة كبيرة (أكثر من 15MB)" end
+local ext
+if data:sub(1, 4) == "\137PNG" then ext = "png"
+elseif data:sub(1, 3) == "\255\216\255" then ext = "jpg"
+elseif data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WEBP" then return nil, "صيغة WebP غير مدعومة - استخدم PNG/JPG"
+elseif data:sub(1, 3) == "GIF" then return nil, "صيغة GIF غير مدعومة - استخدم PNG/JPG"
+else
+local lower = url:lower()
+if lower:find("%.png") then ext = "png"
+elseif lower:find("%.jpg") or lower:find("%.jpeg") then ext = "jpg"
+else return nil, "الرابط ليس صورة PNG أو JPG مباشرة" end
+end
+local name = DIR .. "/img_" .. hash(url) .. "." .. ext
+if not pcall(writefile, name, data) then return nil, "فشل حفظ الصورة" end
+local ok, asset = pcall(getcustomasset, name)
+if ok and asset then return asset end
+return nil, "فشل getcustomasset"
+end
+​local assetCache, loading, failedAt = {}, {}, {}
+local function ensureAsset(url, cb)
+url = normalizeDiscordUrl(url)
+if assetCache[url] then
+if cb then cb(assetCache[url]) end
+return
+end
+if loading[url] then
+if cb then
+task.spawn(function()
+local t0 = os.clock()
+while loading[url] and os.clock() - t0 < 30 do task.wait(0.2) end
+if assetCache[url] then cb(assetCache[url]) end
+end)
+end
+return
+end
+loading[url] = true
+task.spawn(function()
+local asset, err = fetchAsset(url)
+loading[url] = nil
+if asset then
+assetCache[url] = asset
+if cb then cb(asset) end
+else
+failedAt[url] = os.clock()
+setStatus(err or "فشل التحميل")
+end
+end)
+end
+​-- 5) FONT ENGINE (مستقل عن الزجاج، يطبّق على كل شي ويحمي الأيقونات)
+​local fontOrig = setmetatable({}, { __mode = "k" })
+​local function hasPUA(t)
+local ok, res = pcall(function()
+for _, cp in utf8.codes(t) do
+if (cp >= 0xE000 and cp <= 0xF8FF) or cp >= 0xF0000
+or (cp >= 0x2190 and cp <= 0x2BFF) or cp >= 0x1F000 then
+return true
+end
+end
+return false
+end)
+return ok and res or false
+end
+​local ICON_FAMILIES = { "icon", "awesome", "material", "symbol", "glyph", "lucide", "feather" }
+local function isIconLabel(o)
+if o:GetAttribute("LG_Icon") or o:GetAttribute("LG_NoText") then return true end
+local t = o.Text or ""
+if t == "" then return true end
+if hasPUA(t) then return true end
+local rec = fontOrig[o]
+local fam = ""
+pcall(function() fam = tostring((rec and rec.face or o.FontFace).Family):lower() end)
+for _, k in ipairs(ICON_FAMILIES) do
+if fam:find(k, 1, true) then return true end
+end
+local len = utf8.len(t) or #t
+if len <= 2 then
+local n = o.Name:lower()
+if n:find("icon") or n:find("glyph") or n:find("symbol") then return true end
+if not t:find("%w") and not t:find("[\216-\219][\128-\191]") then return true end
+end
+return false
+end
+​local function setFont(o)
+if not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then return end
+if gui and o:IsDescendantOf(gui) then return end
+local rec = fontOrig[o]
+if isIconLabel(o) then
+if rec and rec.touched then
+pcall(function() o.FontFace = rec.face end)
+rec.touched = false
+end
+return
+end
+local f = wantedFace()
+if f then
+if not rec then
+rec = { face = o.FontFace }
+fontOrig[o] = rec
+end
+if o.FontFace ~= f then pcall(function() o.FontFace = f end) end
+rec.touched = true
+elseif rec and rec.touched then
+pcall(function() o.FontFace = rec.face end)
+rec.touched = false
+end
+end
+​local function fontRoots(withWorkspace)
+local t = { CoreGui }
+if HOST ~= CoreGui then t[#t + 1] = HOST end
+local pg = Players.LocalPlayer and Players.LocalPlayer:FindFirstChild("PlayerGui")
+if pg then t[#t + 1] = pg end
+if withWorkspace then t[#t + 1] = workspace end
+return t
+end
+​local sweeping = false
+local function sweepFonts(withWorkspace)
+if sweeping then return end
+sweeping = true
+task.spawn(function()
+local n = 0
+for _, r in ipairs(fontRoots(withWorkspace)) do
+for _, d in ipairs(r:GetDescendants()) do
+if not alive then sweeping = false; return end
+setFont(d)
+n = n + 1
+if n % 400 == 0 then task.wait() end
+end
+end
+sweeping = false
+end)
+end
+​local function onTextAdded(d)
+if not (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) then return end
+setFont(d)
+if (d.Text or "") == "" then
+local c
+c = d:GetPropertyChangedSignal("Text"):Connect(function()
+if (d.Text or "") ~= "" then
+setFont(d)
+c:Disconnect()
+end
+end)
+table.insert(conns, c)
+end
+end
+for _, r in ipairs(fontRoots(true)) do
+bind(r.DescendantAdded, function(d) task.defer(onTextAdded, d) end)
+end
+​local function restoreFonts()
+for o, rec in pairs(fontOrig) do
+if rec.touched and o.Parent then
+pcall(function() o.FontFace = rec.face end)
+end
+end
+table.clear(fontOrig)
+end
+​task.spawn(function()
+while alive do
+task.wait(4)
+if CFG.Enabled then sweepFonts(false) end
+end
+end)
+​-- 6) GLASS ENGINE
+​local orig = setmetatable({}, { __mode = "k" })
+local attempts = setmetatable({}, { __mode = "k" })
+local hookCount = 0
+​local queue, qset, qh, qt = {}, {}, 1, 1
+local retryList = {}
+local scanKids, scanCI, scanList, scanIdx, scanActive, scanAnim = {}, 1, nil, 1, false, false
+local dirty, animNext = true, true
+​local function viewport()
+local cam = workspace.CurrentCamera
+return cam and cam.ViewportSize or Vector2.new(1920, 1080)
+end
+local function rootsList()
+local r = { CoreGui }
+if CFG.Delta and HOST ~= CoreGui then table.insert(r, HOST) end
+return r
+end
+local function push(obj)
+if qset[obj] then return end
+qset[obj] = true
+queue[qt] = obj
+qt = qt + 1
+end
+​local RIM_SEQ = NumberSequence.new({
+NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.4, 0.7),
+NumberSequenceKeypoint.new(0.6, 0.7), NumberSequenceKeypoint.new(1, 0.1),
+})
+local FILL_SEQ = NumberSequence.new({
+NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0.1), NumberSequenceKeypoint.new(1, 0.25),
+})
+​local function snap(obj, isText, isImg)
+local o = { bg = obj.BackgroundColor3, bt = obj.BackgroundTransparency }
+if isText then o.tc = obj.TextColor3 end
+if isImg then o.ic = obj.ImageColor3 end
+orig[obj] = o
+return o
+end
+​local function decorate(obj, th, isBtn, depth, sz)
+local corner = obj:FindFirstChildOfClass("UICorner")
+if not corner then
+corner = Instance.new("UICorner"); corner.Name = "LG_Corner"; corner.Parent = obj
+end
+local ownCorner = corner.Name == "LG_Corner"
+if ownCorner then corner.CornerRadius = UDim.new(0, CFG.Radius) end
+​local nested = depth > 0
+local strokeOk = isBtn or (not nested) or ((not ownCorner) and math.min(sz.X, sz.Y) >= 24)
+local s = obj:FindFirstChild("LG_Stroke")
+if strokeOk and CFG.Stroke > 0.01 then
+if not s then
+s = Instance.new("UIStroke")
+s.Name = "LG_Stroke"
+s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+s.Parent = obj
+local g = Instance.new("UIGradient")
+g.Name = "LG_Rim"; g.Rotation = 45; g.Transparency = RIM_SEQ; g.Parent = s
+end
+s.Enabled = true
+s.Color = th.rim
+s.Thickness = CFG.Stroke * (isBtn and 1 or 0.8)
+s.Transparency = 0.12 + (1 - CFG.Rim) * 0.7
+elseif s then
+s.Enabled = false
+end
+​local g = obj:FindFirstChild("LG_Sheen")
+if (not isBtn) and depth == 0 then
+if not g and not obj:FindFirstChildOfClass("UIGradient") then
+g = Instance.new("UIGradient")
+g.Name = "LG_Sheen"; g.Rotation = 35; g.Transparency = FILL_SEQ; g.Parent = obj
+end
+if g then g.Enabled = true end
+elseif g then
+g.Enabled = false
+end
+end
+​local function demote(obj, o, thin)
+o.glass = false
+local s = obj:FindFirstChild("LG_Stroke"); if s then s.Enabled = false end
+local g = obj:FindFirstChild("LG_Sheen"); if g then g.Enabled = false end
+if thin and o.bgTouched then
+obj.BackgroundColor3 = o.bg
+obj.BackgroundTransparency = o.bt
+o.bgTouched = false
+end
+end
+​local function hook(obj, o)
+if o.hooked or hookCount > 1800 then return end
+o.hooked = true
+hookCount = hookCount + 1
+local function h()
+if not alive or not CFG.Enabled then return end
+if os.clock() < (o.hold or 0) then return end
+if obj.BackgroundTransparency == o.set and obj.BackgroundColor3 == o.setc then return end
+push(obj)
+end
+o.c1 = obj:GetPropertyChangedSignal("BackgroundTransparency"):Connect(h)
+o.c2 = obj:GetPropertyChangedSignal("BackgroundColor3"):Connect(h)
+end
+​local function getGlassDepth(obj)
+local depth = 0
+local p = obj.Parent
+for _ = 1, 8 do
+if not p or p:IsA("LayerCollector") then break end
+local po = orig[p]
+if po and po.glass then depth = depth + 1 end
+p = p.Parent
+end
+return depth
+end
+​local function apply(obj, animate)
+if not obj:IsA("GuiObject") then return end
+if obj.Name:sub(1, 3) == "LG_" or obj:GetAttribute("LG_Skip") then return end
+if gui and obj:IsDescendantOf(gui) then return end
+​local sz, vp = obj.AbsoluteSize, viewport()
+if sz.X >= vp.X * 0.9 and sz.Y >= vp.Y * 0.9 then return end
+local forced = obj:GetAttribute("LG_Glass") == true
+if (sz.X == 0 or sz.Y == 0) and not forced then return "retry" end
+​local th = theme()
+local isBtn  = obj:IsA("GuiButton")
+local isBox  = obj:IsA("Frame") or obj:IsA("ScrollingFrame") or obj:IsA("CanvasGroup")
+local isText = obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")
+local isImg  = obj:IsA("ImageLabel") or obj:IsA("ImageButton")
+if not (isBtn or isBox or isText or isImg) then return end
+​local o = orig[obj]
+local cur = obj.BackgroundTransparency
+if o and o.set and os.clock() >= (o.hold or 0) and math.abs(cur - o.set) > 0.002 then
+o.bt = cur
+end
+local bt = forced and 0 or ((o and o.bt) or cur)
+local thin = (not forced) and math.min(sz.X, sz.Y) < 8
+local glass = (isBtn or isBox) and bt < 0.96 and not thin
+​local tintImg = isImg and sz.X <= 48 and obj.Image ~= "" and obj.ImageTransparency < 0.95
+and not obj:GetAttribute("LG_Custom") and obj.Image:sub(1, 8) ~= "rbxthumb"
+​if not (glass or isText or tintImg) then
+if o and o.glass then demote(obj, o, thin) end
+return
+end
+if not o then o = snap(obj, isText, isImg) end
+​if glass then
+local depth = getGlassDepth(obj)
+local goalT, goalC
+if depth == 0 then
+goalT = math.clamp(CFG.Opacity + bt * 0.18, 0.12, 0.88)
+goalC = isBtn and th.btn or th.panel
+elseif depth == 1 then
+goalT = math.clamp(CFG.Opacity + 0.18 + bt * 0.15, 0.22, 0.92)
+goalC = isBtn and th.btn:Lerp(Color3.new(1, 1, 1), 0.12) or th.btn
+else
+local stepOffset = ((depth % 2 == 0) and 0.28 or 0.14)
+goalT = math.clamp(CFG.Opacity + stepOffset + bt * 0.12, 0.25, 0.94)
+goalC = isBtn and th.btn:Lerp(th.rim, 0.14) or th.panel:Lerp(th.btn, 0.55)
+end
+​o.glass, o.box, o.bgTouched = true, (isBox and not isBtn), true
+o.set, o.setc = goalT, goalC
+if animate and CFG.Motion then
+o.hold = os.clock() + 0.35
+TweenService:Create(obj, TweenInfo.new(0.3, Enum.EasingStyle.Quad),
+{ BackgroundColor3 = goalC, BackgroundTransparency = goalT }):Play()
+else
+if obj.BackgroundColor3 ~= goalC then obj.BackgroundColor3 = goalC end
+if obj.BackgroundTransparency ~= goalT then obj.BackgroundTransparency = goalT end
+end
+decorate(obj, th, isBtn, depth, sz)
+hook(obj, o)
+elseif o.glass then
+demote(obj, o, thin)
+end
+​if isText then
+if CFG.TextTint and not obj:IsA("TextBox") and not obj.RichText and not obj:GetAttribute("LG_NoText") then
+local col = isIconLabel(obj) and th.icon or (isBtn and th.text or th.sub)
+if obj.TextColor3 ~= col then obj.TextColor3 = col end
+o.tcTouched = true
+elseif o.tcTouched then
+obj.TextColor3 = o.tc
+o.tcTouched = false
+end
+end
+​if tintImg and o.ic then
+local lum = o.ic.R + o.ic.G + o.ic.B
+if CFG.TextTint and lum > 2.2 then
+if obj.ImageColor3 ~= th.icon then obj.ImageColor3 = th.icon end
+o.icTouched = true
+elseif o.icTouched then
+obj.ImageColor3 = o.ic
+o.icTouched = false
+end
+end
+end
+​local function restore()
+for obj, o in pairs(orig) do
+if o.c1 then o.c1:Disconnect() end
+if o.c2 then o.c2:Disconnect() end
+if obj.Parent then
+pcall(function()
+if o.bgTouched then obj.BackgroundColor3 = o.bg; obj.BackgroundTransparency = o.bt end
+if o.tcTouched then obj.TextColor3 = o.tc end
+if o.icTouched then obj.ImageColor3 = o.ic end
+for _, n in ipairs({ "LG_Corner", "LG_Stroke", "LG_Sheen" }) do
+local x = obj:FindFirstChild(n)
+if x then x:Destroy() end
+end
+end)
+end
+end
+table.clear(orig)
+hookCount = 0
+end
+​local function probeText(obj)
+if not CFG.Enabled then return end
+if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj:IsDescendantOf(CoreGui) then
+local t = trim(obj.Text):lower()
+if t == "respawn" or t == "respawn character" then
+task.defer(function() if injectCustomize then injectCustomize(obj) end end)
+end
+end
+end
+​local function startScan(animate)
+scanKids = {}
+for _, root in ipairs(rootsList()) do
+for _, c in ipairs(root:GetChildren()) do
+if c ~= gui then table.insert(scanKids, c) end
+end
+end
+scanCI, scanList, scanIdx, scanActive, scanAnim = 1, nil, 1, true, animate and true or false
+end
+local function markDirty(animate)
+dirty = true
+if animate then animNext = true end
+end
+​local function stepScan(t0, limit)
+while os.clock() - t0 < limit do
+if scanList and scanIdx <= #scanList then
+local obj = scanList[scanIdx]
+scanIdx = scanIdx + 1
+if obj.Parent then
+pcall(apply, obj, scanAnim)
+pcall(probeText, obj)
+end
+else
+if scanCI > #scanKids then scanActive = false; scanList = nil; return end
+local c = scanKids[scanCI]
+scanCI = scanCI + 1
+scanList, scanIdx = {}, 1
+if c.Parent then
+if c:IsA("GuiObject") then scanList[1] = c end
+for _, d in ipairs(c:GetDescendants()) do
+if d:IsA("GuiObject") then scanList[#scanList + 1] = d end
+end
+end
+end
+end
+end
+​bind(RunService.RenderStepped, function()
+if not alive or not CFG.Enabled then return end
+local t0 = os.clock()
+if #retryList > 0 then
+local list = retryList
+retryList = {}
+for _, obj in ipairs(list) do if obj.Parent then push(obj) end end
+end
+while qh < qt and os.clock() - t0 < 0.006 do
+local obj = queue[qh]
+queue[qh] = nil
+qh = qh + 1
+if obj then
+qset[obj] = nil
+if obj.Parent then
+local ok, r = pcall(apply, obj, false)
+pcall(probeText, obj)
+if ok and r == "retry" then
+local n = (attempts[obj] or 0) + 1
+attempts[obj] = n
+if n <= 8 then retryList[#retryList + 1] = obj end
+end
+end
+end
+end
+if qh >= qt then qh, qt = 1, 1 end
+if scanActive then stepScan(t0, 0.009) end
+end)
+​task.spawn(function()
+local idle = 0
+while alive do
+task.wait(0.25)
+idle = idle + 0.25
+if CFG.Enabled then
+if dirty then
+dirty, idle = false, 0
+local a = animNext; animNext = false
+startScan(a)
+elseif idle >= 5 and not scanActive then
+idle = 0
+startScan(false)
+end
+end
+end
+end)
+​local function watch(root, isHost)
+bind(root.DescendantAdded, function(d)
+if d:IsA("TextLabel") or d:IsA("TextButton") then
+task.delay(0.1, function() if alive and CFG.Enabled and d.Parent then pcall(probeText, d) end end)
+end
+if not CFG.Enabled then return end
+if isHost and not CFG.Delta then return end
+if d:IsA("GuiObject") then push(d) end
+end)
+end
+​-- 7) BLUR
+​local blur = Instance.new("BlurEffect")
+blur.Name = "LG_Blur"; blur.Size = 0; blur.Parent = Lighting
+local panelOpen = false
+local function updateBlur()
+local open = panelOpen
+pcall(function() if GuiService.MenuIsOpen then open = true end end)
+local goal = (CFG.Enabled and open) and CFG.Blur or 0
+TweenService:Create(blur, TweenInfo.new(0.3, Enum.EasingStyle.Quad), { Size = goal }):Play()
+end
+​-- 8) UI HELPERS
+​local FONT   = Enum.Font.SourceSansSemibold
+local WHITE  = Color3.new(1, 1, 1)
+local GREEN  = Color3.fromRGB(52, 199, 89)
+local SPRING = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local SMOOTH = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+​local function new(class, props, parent)
+local i = Instance.new(class)
+for k, v in pairs(props) do i[k] = v end
+i.Parent = parent
+return i
+end
+local function tween(obj, info, goal)
+if not CFG.Motion then info = TweenInfo.new(0) end
+TweenService:Create(obj, info, goal):Play()
+end
+​local skins = {}
+local function skin(obj, kind) table.insert(skins, { obj, kind }) end
+local function reskin()
+local th = theme()
+for _, e in ipairs(skins) do
+local o, k = e[1], e[2]
+if o and o.Parent then
+if k == "panel" then o.BackgroundColor3 = th.panel
+elseif k == "btn" then o.BackgroundColor3 = th.btn
+elseif k == "text" then o.TextColor3 = th.text
+elseif k == "sub" then o.TextColor3 = th.sub
+elseif k == "rim" then o.Color = th.rim end
+end
+end
+end
+​local SHEEN_SEQ = NumberSequence.new({
+NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.5, 0.95), NumberSequenceKeypoint.new(1, 0.9),
+})
+local function glassify(obj, radius, kind, transparency)
+obj.BackgroundTransparency = transparency
+new("UICorner", { CornerRadius = radius }, obj)
+local s = new("UIStroke", { Thickness = 1, Transparency = 0.25, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, obj)
+new("UIGradient", { Rotation = 45, Transparency = RIM_SEQ }, s)
+local sheen = new("Frame", {
+Name = "Sheen", Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE,
+BorderSizePixel = 0, ZIndex = 0, Active = false,
+}, obj)
+new("UICorner", { CornerRadius = radius }, sheen)
+new("UIGradient", { Rotation = 70, Transparency = SHEEN_SEQ }, sheen)
+skin(obj, kind); skin(s, "rim")
+end
+​local function mkLabel(parent, txt, kind, props)
+local l = new("TextLabel", {
+BackgroundTransparency = 1, Text = txt, Font = FONT, TextSize = 16,
+TextXAlignment = Enum.TextXAlignment.Right, Size = UDim2.fromScale(1, 1), ZIndex = 3,
+}, nil)
+for k, v in pairs(props or {}) do l[k] = v end
+l.Parent = parent
+skin(l, kind)
+return l
+end
+​-- 9) CONTROL UI
+​gui = new("ScreenGui", {
+Name = "LiquidGlassControl", ResetOnSpawn = false, IgnoreGuiInset = true,
+DisplayOrder = 999999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, nil)
+if not pcall(function() gui.Parent = HOST end) then
+gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+end
+​local syncers = {}
+local function syncAll() for _, f in ipairs(syncers) do f() end end
+​local loadCustomFont, restyleAllTargetImages, clearAllTargetImages, applyImageToTarget
+local cleanupAllOverlays, restorePlayerButtonsToRoblox, stopBang
+​local panel = new("CanvasGroup", {
+Name = "Panel", Visible = false, GroupTransparency = 1, ZIndex = 5,
+Size = UDim2.fromOffset(360, 390), Position = UDim2.fromOffset(10, 10),
+}, gui)
+glassify(panel, UDim.new(0, 24), "panel", 0.15)
+local panelScale = new("UIScale", { Scale = 0.9 }, panel)
+​local header = new("Frame", {
+BackgroundTransparency = 1, Size = UDim2.new(1, -24, 0, 34), Position = UDim2.fromOffset(12, 6), ZIndex = 3,
+}, panel)
+mkLabel(header, "Liquid Glass v8", "text", { TextSize = 20 })
+local closeBtn = new("TextButton", {
+Text = "×", Font = FONT, TextSize = 26, BackgroundTransparency = 1, AutoButtonColor = false,
+Size = UDim2.fromOffset(34, 34), ZIndex = 4,
+}, header)
+skin(closeBtn, "text")
+​local tabBar = new("Frame", {
+BackgroundTransparency = 1, Size = UDim2.new(1, -24, 0, 30), Position = UDim2.fromOffset(12, 42), ZIndex = 3,
+}, panel)
+new("UIGridLayout", {
+CellSize = UDim2.new(0.25, -5, 1, 0), CellPadding = UDim2.fromOffset(6, 0), SortOrder = Enum.SortOrder.LayoutOrder,
+}, tabBar)
+​local content = new("Frame", {
+BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 78), Size = UDim2.new(1, 0, 1, -78),
+ClipsDescendants = true, ZIndex = 2,
+}, panel)
+​local pages, tabChips = {}, {}
+local function newPage()
+local sf = new("ScrollingFrame", {
+BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1),
+CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+ScrollBarThickness = 3, Visible = false, ZIndex = 2,
+}, content)
+new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 16),
+PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14) }, sf)
+new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, sf)
+local p = { sf = sf, order = 0 }
+table.insert(pages, p)
+return p
+end
+local function uiRow(p, h)
+p.order = p.order + 1
+return new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, h), LayoutOrder = p.order, ZIndex = 2 }, p.sf)
+end
+local function section(p, txt)
+local r = uiRow(p, 20)
+mkLabel(r, txt, "sub", { TextSize = 14 })
+end
+local function hint(p, txt, h)
+local r = uiRow(p, h or 40)
+mkLabel(r, txt, "sub", { TextSize = 13, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+end
+local function statusRow(p)
+local r = uiRow(p, 34)
+local l = mkLabel(r, "", "text", { TextSize = 14, TextWrapped = true })
+table.insert(statusLabels, l)
+end
+​local function toggle(p, txt, key, onChange)
+local r = uiRow(p, 34)
+mkLabel(r, txt, "text", { Size = UDim2.new(1, -60, 1, 0) })
+local sw = new("TextButton", {
+Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(0, 0.5),
+Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(50, 28),
+BackgroundColor3 = Color3.fromRGB(120, 120, 128), ZIndex = 3,
+}, r)
+new("UICorner", { CornerRadius = UDim.new(1, 0) }, sw)
+local knob = new("Frame", {
+AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 0),
+Size = UDim2.fromOffset(24, 24), BackgroundColor3 = WHITE, ZIndex = 4,
+}, sw)
+new("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+local function sync()
+local on = CFG[key]
+tween(sw, SMOOTH, { BackgroundColor3 = on and GREEN or Color3.fromRGB(120, 120, 128) })
+tween(knob, SPRING, { Position = on and UDim2.new(1, -26, 0.5, 0) or UDim2.new(0, 2, 0.5, 0) })
+end
+sw.Activated:Connect(function()
+CFG[key] = not CFG[key]
+sync(); onChange(); save()
+end)
+table.insert(syncers, sync)
+end
+​local function slider(p, txt, key, min, max, step, fmt, onChange)
+local r = uiRow(p, 46)
+mkLabel(r, txt, "sub", { Size = UDim2.new(1, -52, 0, 18) })
+local val = mkLabel(r, "", "text", { Size = UDim2.new(0, 50, 0, 18), TextXAlignment = Enum.TextXAlignment.Left, TextSize = 15 })
+local track = new("Frame", {
+Position = UDim2.new(0, 0, 0, 30), Size = UDim2.new(1, 0, 0, 6),
+BackgroundColor3 = WHITE, BackgroundTransparency = 0.75, BorderSizePixel = 0, ZIndex = 3,
+}, r)
+new("UICorner", { CornerRadius = UDim.new(1, 0) }, track)
+local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = GREEN, BorderSizePixel = 0, ZIndex = 3 }, track)
+new("UICorner", { CornerRadius = UDim.new(1, 0) }, fill)
+local knob = new("Frame", {
+AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(22, 22),
+Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = WHITE, ZIndex = 5,
+}, track)
+new("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+new("UIStroke", { Color = Color3.new(0, 0, 0), Transparency = 0.8, Thickness = 1 }, knob)
+local hit = new("TextButton", {
+Text = "", BackgroundTransparency = 1, ZIndex = 6,
+Position = UDim2.new(0, -10, 0, 18), Size = UDim2.new(1, 20, 0, 28),
+}, r)
+​local function sync()
+local a = math.clamp((CFG[key] - min) / (max - min), 0, 1)
+fill.Size = UDim2.fromScale(a, 1)
+knob.Position = UDim2.fromScale(a, 0.5)
+val.Text = fmt(CFG[key])
+end
+local function setFromX(px)
+local a = math.clamp((px - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+CFG[key] = math.floor((min + a * (max - min)) / step + 0.5) * step
+sync(); onChange(); save()
+end
+local dragging = false
+local function isPointer(i)
+return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
+end
+hit.InputBegan:Connect(function(i)
+if isPointer(i) then
+dragging = true
+p.sf.ScrollingEnabled = false
+tween(knob, SPRING, { Size = UDim2.fromOffset(26, 26) })
+setFromX(i.Position.X)
+end
+end)
+bind(UserInputService.InputChanged, function(i)
+if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+setFromX(i.Position.X)
+end
+end)
+bind(UserInputService.InputEnded, function(i)
+if dragging and isPointer(i) then
+dragging = false
+p.sf.ScrollingEnabled = true
+tween(knob, SPRING, { Size = UDim2.fromOffset(22, 22) })
+end
+end)
+table.insert(syncers, sync)
+end
+​local function button(p, txt, fn)
+local r = uiRow(p, 38)
+local b = new("TextButton", {
+Text = txt, AutoButtonColor = false, Font = FONT, TextSize = 15, Size = UDim2.fromScale(1, 1), ZIndex = 3,
+}, r)
+glassify(b, UDim.new(0, 12), "btn", 0.3)
+skin(b, "text")
+local sc = new("UIScale", {}, b)
+b.Activated:Connect(function()
+sc.Scale = 0.95; tween(sc, SPRING, { Scale = 1 })
+fn()
+end)
+return b
+end
+​local function textbox(p, placeholder, key)
+local r = uiRow(p, 38)
+local tb = new("TextBox", {
+Size = UDim2.fromScale(1, 1), Text = CFG[key] or "", PlaceholderText = placeholder, ClearTextOnFocus = false,
+Font = Enum.Font.SourceSans, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3,
+TextTruncate = Enum.TextTruncate.AtEnd,
+}, r)
+glassify(tb, UDim.new(0, 10), "btn", 0.35)
+new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, tb)
+skin(tb, "text")
+tb.PlaceholderColor3 = Color3.fromRGB(150, 160, 185)
+tb.FocusLost:Connect(function() CFG[key] = tb.Text; save() end)
+table.insert(syncers, function() tb.Text = CFG[key] or "" end)
+return tb
+end
+​local function grid(p, n, cols, cellH)
+local rows = math.ceil(n / cols)
+local r = uiRow(p, rows * (cellH + 6) - 6)
+local g = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 2 }, r)
+new("UIGridLayout", {
+CellSize = UDim2.new(1 / cols, -6, 0, cellH), CellPadding = UDim2.fromOffset(9, 6),
+SortOrder = Enum.SortOrder.LayoutOrder,
+}, g)
+return g
+end
+​-- Page 1: المظهر
+local P1 = newPage()
+toggle(P1, "تفعيل الزجاج", "Enabled", function()
+if not CFG.Enabled then
+if stopBang then pcall(stopBang) end
+restore()
+restoreFonts()
+if cleanupAllOverlays then pcall(cleanupAllOverlays) end
+if customBtn then pcall(function() customBtn:Destroy(); customBtn = nil end) end
+if restorePlayerButtonsToRoblox then pcall(restorePlayerButtonsToRoblox) end
+else
+markDirty(true)
+sweepFonts(true)
+reskin()
+syncAll()
+end
+updateBlur()
+end)
+section(P1, "الستايل")
+do
+local g = grid(P1, #PRESETS + 1, 3, 32)
+local chips = {}
+for i = 1, #PRESETS + 1 do
+local p0 = (i <= #PRESETS) and PRESETS[i] or customTheme()
+local c = new("TextButton", {
+Text = p0.name, AutoButtonColor = false, Font = FONT, TextSize = 15, TextColor3 = p0.text,
+BackgroundColor3 = p0.btn, BackgroundTransparency = 0.15, LayoutOrder = i, ZIndex = 3,
+}, g)
+new("UICorner", { CornerRadius = UDim.new(0, 10) }, c)
+local st = new("UIStroke", { Color = p0.rim, Thickness = 1, Transparency = 0.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, c)
+local sc = new("UIScale", {}, c)
+c.Activated:Connect(function()
+CFG.Preset = i
+reskin(); syncAll(); markDirty(true); save()
+sc.Scale = 0.92; tween(sc, SPRING, { Scale = 1 })
+end)
+chips[i] = { btn = c, st = st }
+end
+table.insert(syncers, function()
+for i, ch in ipairs(chips) do
+local sel = CFG.Preset == i
+tween(ch.st, SMOOTH, { Thickness = sel and 2.2 or 1, Transparency = sel and 0 or 0.55 })
+if i == #PRESETS + 1 then
+local ct = customTheme()
+ch.btn.BackgroundColor3 = ct.btn; ch.btn.TextColor3 = ct.text; ch.st.Color = ct.rim
+end
+end
+end)
+end
+​section(P1, "لون الخلفية المخصص")
+local function customChanged()
+CFG.Preset = CUSTOM_PRESET
+reskin(); syncAll(); markDirty(false)
+end
+local function pct(v) return math.floor(v * 100 + 0.5) .. "%" end
+slider(P1, "درجة لون الخلفية", "Hue", 0, 1, 0.01, function(v) return math.floor(v * 360) .. "°" end, customChanged)
+slider(P1, "تشبع الخلفية", "Sat", 0, 1, 0.01, pct, customChanged)
+slider(P1, "سطوع الخلفية", "Val", 0.05, 1, 0.01, pct, customChanged)
+​section(P1, "لون مخصص للحدود (حول العناصر)")
+toggle(P1, "تفعيل لون مخصص للحدود", "CustomRim", function()
+reskin(); syncAll(); markDirty(false)
+end)
+local function rimChanged()
+CFG.CustomRim = true
+reskin(); syncAll(); markDirty(false)
+end
+slider(P1, "درجة لون الحدود", "RimHue", 0, 1, 0.01, function(v) return math.floor(v * 360) .. "°" end, rimChanged)
+slider(P1, "تشبع الحدود", "RimSat", 0, 1, 0.01, pct, rimChanged)
+slider(P1, "سطوع الحدود", "RimVal", 0.1, 1, 0.01, pct, rimChanged)
+​section(P1, "إعدادات الزجاج")
+slider(P1, "الشفافية الأساسية", "Opacity", 0.1, 0.9, 0.01, pct, function() markDirty(false) end)
+slider(P1, "استدارة الزوايا", "Radius", 0, 26, 1, tostring, function() markDirty(false) end)
+slider(P1, "لمعة الحواف", "Rim", 0, 1, 0.05, pct, function() markDirty(false) end)
+slider(P1, "سماكة الخطوط", "Stroke", 0, 2, 0.1, function(v) return string.format("%.1f", v) end, function() markDirty(false) end)
+​-- Page 2: الخطوط
+local P2 = newPage()
+section(P2, "خط الواجهة (روبلوكس + دلتا + كل شي)")
+do
+local n = CUSTOM_FONT
+local g = grid(P2, n, 3, 34)
+local chips = {}
+for i = 1, n do
+local f = FONTS[i]
+local c = new("TextButton", {
+Text = f and f.name or "مخصص", AutoButtonColor = false, Font = FONT, TextSize = 15,
+BackgroundTransparency = 0.3, LayoutOrder = i, ZIndex = 3,
+}, g)
+if f and f.face then c.FontFace = f.face end
+new("UICorner", { CornerRadius = UDim.new(0, 10) }, c)
+local st = new("UIStroke", { Thickness = 1, Transparency = 0.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, c)
+skin(c, "btn"); skin(c, "text"); skin(st, "rim")
+c.Activated:Connect(function()
+if i == CUSTOM_FONT and not customFace then setStatus("حمّل الخط المخصص أولاً"); return end
+CFG.Font = i
+syncAll()
+sweepFonts(true)
+save()
+end)
+chips[i] = st
+end
+table.insert(syncers, function()
+for i, st in ipairs(chips) do
+local sel = CFG.Font == i
+tween(st, SMOOTH, { Thickness = sel and 2.2 or 1, Transparency = sel and 0 or 0.55 })
+end
+end)
+end
+hint(P2, "الأيقونات محمية ولا تتحول إلى كتابة. للخط المخصص استخدم رابط TTF/OTF مباشر.", 38)
+section(P2, "خط مخصص من رابط (TTF / OTF)")
+local fontBox = textbox(P2, "https://.../font.ttf", "FontUrl")
+button(P2, "تحميل الخط المخصص", function()
+CFG.FontUrl = fontBox.Text
+local u = trim(fontBox.Text)
+if u == "" then setStatus("اكتب رابط الخط أولاً") else loadCustomFont(u) end
+end)
+statusRow(P2)
+​-- Page 3: الصور
+local P3 = newPage()
+section(P3, "رابط الصورة (PNG/JPG مباشر، يدعم دسكورد)")
+local urlBox = textbox(P3, "https://cdn.discordapp.com/attachments/...", "ImgUrl")
+​section(P3, "طبّق الصورة على:")
+toggle(P3, "بطاقة NETWORK", "TgNetwork", function() end)
+toggle(P3, "بطاقة CHECK OUT THIS SCRIPT!", "TgScript", function() end)
+toggle(P3, "اللوحة الكبيرة (Execute)", "TgMain", function() end)
+toggle(P3, "قائمة دلتا الجانبية", "TgSide", function() end)
+toggle(P3, "زر دلتا العائم (الأيقونة)", "TgFab", function() end)
+​local TARGET_KEYS = { "network", "script", "main", "side", "fab" }
+local TOGGLE_OF = { network = "TgNetwork", script = "TgScript", main = "TgMain", side = "TgSide", fab = "TgFab" }
+​button(P3, "✓ تطبيق الصورة", function()
+CFG.ImgUrl = urlBox.Text; save()
+if trim(CFG.ImgUrl) == "" then setStatus("اكتب رابط الصورة أولاً"); return end
+local any = false
+for _, k in ipairs(TARGET_KEYS) do
+if CFG[TOGGLE_OF[k]] then
+any = true
+applyImageToTarget(k, CFG.ImgUrl)
+end
+end
+if not any then setStatus("فعّل مكاناً واحداً على الأقل") end
+end)
+​section(P3, "خيارات الصورة")
+slider(P3, "شفافية الصورة", "ImgAlpha", 0, 0.9, 0.05, pct, function()
+if restyleAllTargetImages then restyleAllTargetImages() end
+end)
+​do
+local SCALE_NAMES = { "ملء وقص", "تمديد", "احتواء" }
+local g = grid(P3, 3, 3, 30)
+local chips = {}
+for i = 1, 3 do
+local c = new("TextButton", {
+Text = SCALE_NAMES[i], AutoButtonColor = false, Font = FONT, TextSize = 13,
+BackgroundTransparency = 0.3, LayoutOrder = i, ZIndex = 3,
+}, g)
+new("UICorner", { CornerRadius = UDim.new(0, 8) }, c)
+local st = new("UIStroke", { Thickness = 1, Transparency = 0.55, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, c)
+skin(c, "btn"); skin(c, "text"); skin(st, "rim")
+c.Activated:Connect(function()
+CFG.ImgScale = i
+syncAll(); save()
+if restyleAllTargetImages then restyleAllTargetImages() end
+end)
+chips[i] = st
+end
+table.insert(syncers, function()
+for i, st in ipairs(chips) do
+local sel = CFG.ImgScale == i
+tween(st, SMOOTH, { Thickness = sel and 2 or 1, Transparency = sel and 0 or 0.55 })
+end
+end)
+end
+​toggle(P3, "دمج لون الثيم مع الصورة", "ImgTint", function()
+if restyleAllTargetImages then restyleAllTargetImages() end
+end)
+button(P3, "حذف جميع الصور", function()
+if clearAllTargetImages then clearAllTargetImages() end
+end)
+statusRow(P3)
+​-- Page 4: عام
+local P4 = newPage()
+toggle(P4, "تلوين النصوص والأيقونات", "TextTint", function() markDirty(false) end)
+toggle(P4, "تطبيق على دلتا", "Delta", function() restore(); markDirty(true) end)
+toggle(P4, "الحركات", "Motion", function() end)
+slider(P4, "ضبابية الخلفية", "Blur", 0, 24, 1, tostring, function() updateBlur() end)
+button(P4, "إعادة الضبط بالكامل", function()
+local keep = { FontUrl = true, ImgUrl = true }
+for k, v in pairs(DEFAULT) do if not keep[k] then CFG[k] = v end end
+reskin(); syncAll(); restore(); restoreFonts(); markDirty(true); updateBlur(); save()
+sweepFonts(true)
+end)
+​-- tabs
+local TAB_NAMES = { "المظهر", "الخطوط", "الصور", "عام" }
+local function selectTab(idx)
+for i, p in ipairs(pages) do p.sf.Visible = (i == idx) end
+for i, ch in ipairs(tabChips) do
+tween(ch.st, SMOOTH, { Thickness = i == idx and 2 or 1, Transparency = i == idx and 0 or 0.55 })
+end
+end
+for i, name in ipairs(TAB_NAMES) do
+local c = new("TextButton", {
+Text = name, AutoButtonColor = false, Font = FONT, TextSize = 15,
+BackgroundTransparency = 0.3, LayoutOrder = #TAB_NAMES + 1 - i, ZIndex = 4,
+}, tabBar)
+new("UICorner", { CornerRadius = UDim.new(0, 10) }, c)
+local st = new("UIStroke", { Thickness = 1, Transparency = 0.55, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, c)
+skin(c, "btn"); skin(c, "text"); skin(st, "rim")
+c.Activated:Connect(function() selectTab(i) end)
+tabChips[i] = { btn = c, st = st }
+end
+​local function placePanel()
+local vp = viewport()
+local w = math.min(365, vp.X - 16)
+local h = math.min(410, vp.Y - 24)
+panel.Size = UDim2.fromOffset(w, h)
+panel.Position = UDim2.fromOffset(math.max(8, vp.X - w - 12), math.max(8, (vp.Y - h) / 2))
+end
+local function setOpen(open)
+panelOpen = open
+if open then
+placePanel()
+panel.Visible = true
+panelScale.Scale = 0.9; panel.GroupTransparency = 1
+tween(panelScale, SPRING, { Scale = 1 })
+tween(panel, TweenInfo.new(0.25, Enum.EasingStyle.Quad), { GroupTransparency = 0 })
+else
+tween(panelScale, SMOOTH, { Scale = 0.94 })
+tween(panel, TweenInfo.new(0.18, Enum.EasingStyle.Quad), { GroupTransparency = 1 })
+task.delay(0.2, function() if not panelOpen then panel.Visible = false end end)
+end
+updateBlur()
+end
+closeBtn.Activated:Connect(function() setOpen(false) end)
+​pcall(function()
+bind(Players.LocalPlayer.Chatted, function(m)
+if trim(m):lower() == "/glass" then setOpen(not panelOpen) end
+end)
+end)
+bind(UserInputService.InputBegan, function(i, gp)
+if not gp and i.KeyCode == Enum.KeyCode.RightShift then setOpen(not panelOpen) end
+end)
+​-- 10) DELTA IMAGES (كشف أدق + تعبئة كاملة)
+​local overlays = {}
+local followList = {}
+​local CFGKEY = { network = "ImgNetwork", script = "ImgScript", main = "ImgMain", side = "ImgSide", fab = "ImgFab" }
+local LABEL  = { network = "NETWORK", script = "SCRIPT", main = "اللوحة الكبيرة", side = "القائمة الجانبية", fab = "الزر العائم" }
+​local function getScaleEnum()
+if CFG.ImgScale == 2 then return Enum.ScaleType.Stretch end
+if CFG.ImgScale == 3 then return Enum.ScaleType.Fit end
+return Enum.ScaleType.Crop
+end
+​local function hasLayout(o)
+return o:FindFirstChildOfClass("UIListLayout") or o:FindFirstChildOfClass("UIGridLayout")
+or o:FindFirstChildOfClass("UIPageLayout") or o:FindFirstChildOfClass("UITableLayout")
+end
+​local function padOf(o)
+local p = o:FindFirstChildOfClass("UIPadding")
+if not p then return 0, 0, 0, 0 end
+local sz = o.AbsoluteSize
+local function px(u, total) return u.Offset + u.Scale * total end
+return px(p.PaddingLeft, sz.X), px(p.PaddingRight, sz.X), px(p.PaddingTop, sz.Y), px(p.PaddingBottom, sz.Y)
+end
+​local function visibleGui(o)
+if not o.Visible then return false end
+local sg = o:FindFirstAncestorOfClass("ScreenGui")
+if sg and not sg.Enabled then return false end
+return o.AbsoluteSize.X > 0 and o.AbsoluteSize.Y > 0
+end
+​local function isOurs(d) return gui and d:IsDescendantOf(gui) end
+​local function climb(from, minX, maxX, minY, maxY)
+local best, p = nil, from.Parent
+for _ = 1, 14 do
+if not p or p:IsA("LayerCollector") then break end
+if p:IsA("GuiObject") then
+local s = p.AbsoluteSize
+if s.X > maxX or s.Y > maxY then break end
+if s.X >= minX and s.Y >= minY
+and (p:IsA("Frame") or p:IsA("CanvasGroup") or p:IsA("ScrollingFrame") or p:IsA("ImageLabel")) then
+best = p
+end
+end
+p = p.Parent
+end
+return best
+end
+​local SKIP_SG = { TopBarApp = true, RobloxGui = true, ExperienceChat = true, PlayerList = true, ControlGui = true }
+​local function greenish(o)
+local st = o:FindFirstChildOfClass("UIStroke")
+if st and st.Enabled and st.Color.G > st.Color.R + 0.2 and st.Color.G > st.Color.B + 0.2 then return true end
+return false
+end
+​local function scanTargets(missing)
+local vp = viewport()
+local found = {}
+local sideBest, sideArea
+local fabBest, fabScore = nil, -99
+local roots = { HOST }
+if HOST ~= CoreGui then table.insert(roots, CoreGui) end
+​local n = 0
+for _, root in ipairs(roots) do
+for _, d in ipairs(root:GetDescendants()) do
+n = n + 1
+if n % 1500 == 0 then task.wait() end
+if not isOurs(d) and d:IsA("GuiObject") then
+if d:IsA("TextLabel") or d:IsA("TextButton") then
+local t = trim(d.Text):lower()
+if t ~= "" and #t < 90 then
+if missing.network and not found.network
+and (t:find("ping", 1, true) or t:find("players", 1, true) or t == "network"
+or t:find("client status information", 1, true)) and visibleGui(d) then
+local c = climb(d, vp.X * 0.10, vp.X * 0.34, vp.Y * 0.12, vp.Y * 0.40)
+if c then found.network = c end
+end
+if missing.script and not found.script and t:find("check out this script", 1, true) and visibleGui(d) then
+local c = climb(d, vp.X * 0.10, vp.X * 0.34, vp.Y * 0.12, vp.Y * 0.40)
+if c then found.script = c end
+end
+if missing.main and not found.main and t == "execute" and visibleGui(d) then
+local c = climb(d, vp.X * 0.30, vp.X * 0.66, vp.Y * 0.35, vp.Y * 0.85)
+if c then found.main = c end
+end
+end
+elseif (d:IsA("Frame") or d:IsA("CanvasGroup") or d:IsA("ScrollingFrame")) then
+if missing.side then
+local s, ap = d.AbsoluteSize, d.AbsolutePosition
+if s.X >= vp.X * 0.035 and s.X <= vp.X * 0.14 and s.Y >= vp.Y * 0.55
+and ap.X >= vp.X * 0.7 and visibleGui(d) then
+local cnt = 0
+for _, x in ipairs(d:GetDescendants()) do
+if x:IsA("GuiButton") then cnt = cnt + 1 end
+end
+if cnt >= 3 and (not sideArea or s.X * s.Y > sideArea) then
+sideBest, sideArea = d, s.X * s.Y
+end
+end
+end
+elseif d:IsA("ImageButton") or d:IsA("ImageLabel") then
+if missing.fab then
+local s = d.AbsoluteSize
+if s.X >= 50 and s.X <= 130 and math.abs(s.X - s.Y) <= s.X * 0.2 and visibleGui(d) then
+local sg = d:FindFirstAncestorOfClass("ScreenGui")
+if not (sg and SKIP_SG[sg.Name]) then
+local score = 0
+if greenish(d) then score = score + 10 end
+local p1 = d.Parent
+if p1 and p1:IsA("GuiObject") and greenish(p1) then score = score + 10 end
+local p2 = p1 and p1.Parent
+if p2 and p2:IsA("GuiObject") and greenish(p2) then score = score + 6 end
+local a = d
+for _ = 1, 4 do
+a = a.Parent
+if not a or not a:IsA("GuiObject") then break end
+if a.AbsoluteSize.Y >= vp.Y * 0.55 then score = score - 12 end
+end
+if d.AbsolutePosition.Y > vp.Y * 0.6 then score = score - 3 end
+local need = d:IsDescendantOf(HOST) and HOST ~= CoreGui and 0 or 5
+if score >= need and score > fabScore then
+fabBest, fabScore = d, score
+end
+end
+end
+end
+end
+end
+end
+end
+if sideBest then found.side = sideBest end
+if fabBest then found.fab = fabBest end
+return found
+end
+​local function cleanupOverlay(key)
+local ov = overlays[key]
+if not ov then return end
+followList[key] = nil
+pcall(function()
+if ov.mode == "direct" then
+if ov.target and ov.target.Parent then
+local old = ov.target:GetAttribute("LG_OrigImg")
+if old ~= nil then ov.target.Image = old end
+ov.target:SetAttribute("LG_Custom", nil)
+ov.target:SetAttribute("LG_OrigImg", nil)
+ov.target.ImageTransparency = 0
+ov.target.ImageColor3 = WHITE
+end
+else
+if ov.im then ov.im:Destroy() end
+end
+for _, c in ipairs(ov.covers or {}) do
+if c[1] and c[1].Parent then
+c[1].BackgroundTransparency = c[2]
+c[1]:SetAttribute("LG_Skip", nil)
+end
+end
+end)
+overlays[key] = nil
+end
+​cleanupAllOverlays = function()
+for _, k in ipairs(TARGET_KEYS) do
+cleanupOverlay(k)
+end
+for k in pairs(overlays) do
+cleanupOverlay(k)
+end
+end
+​local function styleOverlay(ov)
+if not CFG.Enabled then return end
+local th = theme()
+local tint = CFG.ImgTint and th.rim or WHITE
+local im = ov.mode == "direct" and ov.target or ov.im
+if im and im.Parent then
+im.Image = ov.asset
+im.ImageTransparency = CFG.ImgAlpha
+im.ImageColor3 = tint
+im.ScaleType = getScaleEnum()
+end
+end
+​local function copyCorner(from, to)
+local cr = from:FindFirstChildOfClass("UICorner")
+local c = Instance.new("UICorner")
+c.CornerRadius = cr and cr.CornerRadius or UDim.new(0, CFG.Radius)
+c.Parent = to
+end
+​local function renderTarget(key, target, asset)
+if not CFG.Enabled then return end
+if not target or not target.Parent then return end
+local ov = overlays[key]
+if ov and ov.target ~= target then cleanupOverlay(key); ov = nil end
+​if target:IsA("ImageButton") or target:IsA("ImageLabel") then
+if target:GetAttribute("LG_OrigImg") == nil then
+target:SetAttribute("LG_OrigImg", target.Image)
+end
+target:SetAttribute("LG_Custom", true)
+overlays[key] = { mode = "direct", target = target, asset = asset }
+styleOverlay(overlays[key])
+return
+end
+​local needFollow = hasLayout(target) or target:IsA("ScrollingFrame")
+if ov and ov.im and ov.im.Parent then
+ov.asset = asset
+styleOverlay(ov)
+return
+end
+​local sg = target:FindFirstAncestorOfClass("ScreenGui")
+local sibling = sg and sg.ZIndexBehavior == Enum.ZIndexBehavior.Sibling
+​local im = Instance.new("ImageLabel")
+im.Name = "LG_TargetImg_" .. key
+im.BackgroundTransparency = 1
+im.BorderSizePixel = 0
+im.Active = false
+copyCorner(target, im)
+​if not needFollow then
+local l, r, t, b = padOf(target)
+im.Size = UDim2.new(1, l + r, 1, t + b)
+im.Position = UDim2.fromOffset(-l, -t)
+im.ZIndex = sibling and -5 or target.ZIndex
+im.Parent = target
+​local covers = {}
+local ts = target.AbsoluteSize
+for _, c in ipairs(target:GetChildren()) do
+if c ~= im and c:IsA("GuiObject") and (c:IsA("Frame") or c:IsA("CanvasGroup") or c:IsA("ScrollingFrame"))
+and c.BackgroundTransparency < 1
+and c.AbsoluteSize.X >= ts.X * 0.9 and c.AbsoluteSize.Y >= ts.Y * 0.9 then
+table.insert(covers, { c, c.BackgroundTransparency })
+c:SetAttribute("LG_Skip", true)
+c.BackgroundTransparency = 1
+end
+end
+overlays[key] = { mode = "child", target = target, im = im, asset = asset, covers = covers }
+else
+local holder = target.Parent
+local top = target
+local hops = 0
+while holder and holder:IsA("GuiObject") and hasLayout(holder) and hops < 6 do
+top = holder
+holder = holder.Parent
+hops = hops + 1
+end
+if not holder then return end
+im.ZIndex = math.max(top.ZIndex - 1, -5)
+im.Parent = holder
+local ovn = { mode = "follow", target = target, im = im, holder = holder, asset = asset, covers = {} }
+overlays[key] = ovn
+followList[key] = ovn
+end
+styleOverlay(overlays[key])
+end
+​bind(RunService.RenderStepped, function()
+if not CFG.Enabled then return end
+for key, ov in pairs(followList) do
+local t, im, h = ov.target, ov.im, ov.holder
+if t and t.Parent and im and im.Parent and h and h.Parent then
+pcall(function()
+local ap, sz = t.AbsolutePosition, t.AbsoluteSize
+local base = Vector2.zero
+if h:IsA("GuiObject") then
+local l, _, tp, _ = padOf(h)
+base = h.AbsolutePosition + Vector2.new(l, tp)
+else
+local sg = h
+if sg:IsA("ScreenGui") and not sg.IgnoreGuiInset then
+base = GuiService:GetGuiInset()
+end
+end
+im.Position = UDim2.fromOffset(ap.X - base.X, ap.Y - base.Y)
+im.Size = UDim2.fromOffset(sz.X, sz.Y)
+im.Visible = visibleGui(t)
+end)
+else
+followList[key] = nil
+end
+end
+end)
+​local function overlayOk(key)
+local ov = overlays[key]
+if not ov or not ov.target or not ov.target.Parent then return false end
+if ov.mode == "direct" then return ov.target.Image == ov.asset end
+return ov.im and ov.im.Parent ~= nil
+end
+​local function tryRender(keys)
+if not CFG.Enabled then return {} end
+local missing = {}
+for k, asset in pairs(keys) do missing[k] = asset end
+local set = {}
+for k in pairs(missing) do set[k] = true end
+local found = scanTargets(set)
+for k, obj in pairs(found) do
+pcall(renderTarget, k, obj, missing[k])
+end
+return found
+end
+​applyImageToTarget = function(key, rawUrl)
+local url = normalizeDiscordUrl(rawUrl)
+if url == "" then
+setStatus("اكتب رابط الصورة أولاً")
+return
+end
+CFG[CFGKEY[key]] = url
+save()
+setStatus("جاري تحميل الصورة...")
+ensureAsset(url, function(asset)
+task.spawn(function()
+local found = tryRender({ [key] = asset })
+if found[key] then
+setStatus("تم وضع الصورة: " .. LABEL[key] .. " ✓")
+else
+setStatus("لم أجد «" .. LABEL[key] .. "» الحين — افتح واجهة دلتا وسيُطبق تلقائياً")
+end
+end)
+end)
+end
+​restyleAllTargetImages = function()
+if not CFG.Enabled then return end
+for _, ov in pairs(overlays) do styleOverlay(ov) end
+end
+​clearAllTargetImages = function()
+for _, k in ipairs(TARGET_KEYS) do cleanupOverlay(k) end
+for _, k in ipairs(TARGET_KEYS) do CFG[CFGKEY[k]] = "" end
+save()
+setStatus("تم حذف جميع الصور ✓")
+end
+​task.spawn(function()
+while alive do
+if CFG.Enabled then
+local need = {}
+local any = false
+for _, k in ipairs(TARGET_KEYS) do
+local url = normalizeDiscordUrl(CFG[CFGKEY[k]])
+if url ~= "" then
+local asset = assetCache[url]
+if asset then
+if overlayOk(k) then
+if overlays[k].asset ~= asset then
+overlays[k].asset = asset
+styleOverlay(overlays[k])
+end
+else
+need[k] = asset
+any = true
+end
+elseif not loading[url] and (not failedAt[url] or os.clock() - failedAt[url] > 25) then
+ensureAsset(url)
+end
+end
+end
+if any then pcall(tryRender, need) end
+end
+task.wait(3)
+end
+end)
+​-- 11) CUSTOM FONT FILE
+​loadCustomFont = function(url)
+setStatus("جاري تحميل الخط...")
+task.spawn(function()
+if not canAsset then setStatus("المنفذ لا يدعم getcustomasset"); return end
+local data = httpGet(normalizeDiscordUrl(url))
+if not data then setStatus("فشل تحميل الخط"); return end
+local sig = data:sub(1, 4)
+if not (sig == "\0\1\0\0" or sig == "OTTO" or sig == "true") then setStatus("الملف ليس خط TTF/OTF"); return end
+local base = DIR .. "/font_" .. hash(url)
+local ok = pcall(function()
+writefile(base .. ".ttf", data)
+local json = HttpService:JSONEncode({
+name = "LGCustom",
+faces = { { name = "Regular", weight = 400, style = "normal", assetId = getcustomasset(base .. ".ttf") } },
+})
+writefile(base .. ".json", json)
+customFace = Font.new(getcustomasset(base .. ".json"))
+end)
+if ok and customFace then
+CFG.Font = CUSTOM_FONT
+syncAll(); sweepFonts(true); save()
+setStatus("تم تحميل الخط ✓")
+else
+customFace = nil
+setStatus("فشل تطبيق الخط")
+end
+end)
+end
+​-- 12) "CUSTOMIZE" — أول عنصر في قائمة روبلوكس
+​local MENU_SET = { leaderboard = true, emotes = true, inventory = true }
+​local function hasMenuWord(inst)
+if (inst:IsA("TextLabel") or inst:IsA("TextButton")) and MENU_SET[trim(inst.Text):lower()] then return true end
+for _, d in ipairs(inst:GetDescendants()) do
+if (d:IsA("TextLabel") or d:IsA("TextButton")) and MENU_SET[trim(d.Text):lower()] then return true end
+end
+return false
+end
+​local function findMenuRow(lbl)
+local p = lbl
+for _ = 1, 8 do
+local par = p.Parent
+if not par or par:IsA("LayerCollector") then return nil end
+for _, sib in ipairs(par:GetChildren()) do
+if sib ~= p and sib:IsA("GuiObject") and hasMenuWord(sib) then
+return p, par
+end
+end
+p = par
+end
+end
+​local CUSTOMIZE_ICON = "rbxassetid://10734950309"
+​injectCustomize = function(label)
+if not alive or not CFG.Enabled then return end
+if gui and label:IsDescendantOf(gui) then return end
+local src, list = findMenuRow(label)
+if not src or not list or not src:IsA("GuiObject") then return end
+​if customBtn and customBtn.Parent == list then return end
+for _, c in ipairs(list:GetChildren()) do
+if c:GetAttribute("LG_Mark") then customBtn = c; return end
+end
+​local ok, clone = pcall(function() return src:Clone() end)
+if not ok or not clone then return end
+clone.Name = "LG_CustomizeBtn"
+clone:SetAttribute("LG_Mark", true)
+clone:SetAttribute("LG_Skip", true)
+if customBtn then pcall(function() customBtn:Destroy() end) end
+​for _, d in ipairs(clone:GetDescendants()) do
+if d.Name == "LG_Hit" then d:Destroy() end
+end
+​local layout = list:FindFirstChildOfClass("UIListLayout") or list:FindFirstChildOfClass("UIGridLayout")
+local minOrder
+for _, c in ipairs(list:GetChildren()) do
+if c:IsA("GuiObject") and c ~= clone then
+minOrder = minOrder and math.min(minOrder, c.LayoutOrder) or c.LayoutOrder
+end
+end
+clone.LayoutOrder = (minOrder or 0) - 1
+if layout and layout.SortOrder == Enum.SortOrder.Name then
+clone.Name = "!LG_CustomizeBtn"
+end
+​local function fixText(x)
+local lt = trim(x.Text):lower()
+if lt == "respawn" or lt == "respawn character" then x.Text = "Customize" end
+end
+if clone:IsA("TextLabel") or clone:IsA("TextButton") then fixText(clone) end
+for _, d in ipairs(clone:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then fixText(d) end
+end
+​for _, d in ipairs(clone:GetDescendants()) do
+if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+if d.Image ~= "" or d.AbsoluteSize.X <= 64 then
+d.Image = CUSTOMIZE_ICON
+d.ImageRectOffset = Vector2.zero
+d.ImageRectSize = Vector2.zero
+d:SetAttribute("LG_Custom", true)
+end
+elseif (d:IsA("TextLabel") or d:IsA("TextButton")) and hasPUA(d.Text) then
+local col = d.TextColor3
+d.Text = ""
+local im = Instance.new("ImageLabel")
+im.Name = "LG_GlyphImg"
+im.BackgroundTransparency = 1
+im.AnchorPoint = Vector2.new(0.5, 0.5)
+im.Position = UDim2.fromScale(0.5, 0.5)
+im.Size = UDim2.fromScale(0.9, 0.9)
+im.ScaleType = Enum.ScaleType.Fit
+im.Image = CUSTOMIZE_ICON
+im.ImageColor3 = col
+im.ZIndex = d.ZIndex
+im.Parent = d
+end
+end
+​if not layout then
+local topY, topPos
+for _, c in ipairs(list:GetChildren()) do
+if c:IsA("GuiObject") and c ~= clone then
+if not topY or c.AbsolutePosition.Y < topY then
+topY, topPos = c.AbsolutePosition.Y, c.Position
+end
+end
+end
+if topPos then
+clone.Position = topPos - UDim2.fromOffset(0, src.AbsoluteSize.Y)
+end
+end
+​local hit = Instance.new("TextButton")
+hit.Name = "LG_Hit"
+hit.BackgroundTransparency = 1
+hit.Text = ""
+hit.Size = UDim2.fromScale(1, 1)
+hit.ZIndex = clone.ZIndex + 50
+hit.Parent = clone
+hit.Activated:Connect(function()
+setOpen(true)
+selectTab(1)
+end)
+​clone.Parent = list
+customBtn = clone
+​pcall(function()
+local sf = list:IsA("ScrollingFrame") and list or list:FindFirstAncestorOfClass("ScrollingFrame")
+if sf and sf.AutomaticCanvasSize == Enum.AutomaticSize.None and not layout then
+sf.CanvasSize = sf.CanvasSize + UDim2.fromOffset(0, src.AbsoluteSize.Y)
+end
+end)
+end
+​bind(GuiService.MenuOpened, function()
+updateBlur()
+if not CFG.Enabled then return end
+for _, t in ipairs({ 0.1, 0.35, 0.8 }) do
+task.delay(t, function()
+if not alive or not CFG.Enabled then return end
+if customBtn and customBtn.Parent and customBtn:IsDescendantOf(CoreGui) then return end
+for _, d in ipairs(CoreGui:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then
+local lt = trim(d.Text):lower()
+if lt == "respawn" or lt == "respawn character" then
+pcall(injectCustomize, d)
+break
+end
+end
+end
+end)
+end
+startScan(false)
+for _, t in ipairs({ 0.15, 0.4, 0.9 }) do
+task.delay(t, function()
+if alive and CFG.Enabled then startScan(false) end
+end)
+end
+task.delay(0.5, function() if alive and CFG.Enabled then sweepFonts(false) end end)
+end)
+bind(GuiService.MenuClosed, function()
+updateBlur()
+if CFG.Enabled then startScan(false) end
+end)
+​-- 13) BOOT
+​ENV.LG_Cleanup = function()
+alive = false
+if stopBang then pcall(stopBang) end
+for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+pcall(restore)
+pcall(restoreFonts)
+if cleanupAllOverlays then pcall(cleanupAllOverlays) end
+pcall(function() if customBtn then customBtn:Destroy() end end)
+pcall(function() gui:Destroy() end)
+pcall(function() blur:Destroy() end)
+end
+​reskin()
+syncAll()
+selectTab(1)
+watch(CoreGui, false)
+if HOST ~= CoreGui then watch(HOST, true) end
+if CFG.Font == CUSTOM_FONT then
+if trim(CFG.FontUrl) ~= "" then loadCustomFont(trim(CFG.FontUrl)) else CFG.Font = 1 end
+end
+sweepFonts(true)
+markDirty(true)
+pcall(function()
+StarterGui:SetCore("SendNotification", {
+Title = "Liquid Glass v8",
+Text = "صنع  ib(zbPROJECTS)",
+Duration = 6,
+})
+end)
+warn("[LiquidGlass v8] loaded successfully")
+​-- 14) EXTENSIONS: GOOGLE IMG + DELTA FAB + VIEW/TP/BANG
+​;(function()
+local LP = Players.LocalPlayer
+​---------------- 1) دعم صور قوقل ----------------
+local function unwrap(u)
+u = trim(u)
+local inner = u:match("[?&]imgurl=([^&]+)")
+if inner then
+u = inner:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+end
+return u
+end
+​local rawFetch = fetchAsset
+fetchAsset = function(url)
+url = unwrap(url)
+local asset, err = rawFetch(url)
+if asset or not url:match("^https?://") then return asset, err end
+return rawFetch("https://images.weserv.nl/?output=png&w=512&url=" .. HttpService:UrlEncode(url))
+end
+​---------------- 2) أيقونة دلتا ضمن زر "زر دلتا العائم" ----------------
+local function isGreen(c) return c.G > c.R + 0.2 and c.G > c.B + 0.15 end
+​local function findFab()
+for _, root in ipairs({ HOST, CoreGui }) do
+for _, d in ipairs(root:GetDescendants()) do
+if d:IsA("GuiObject") and not d:IsDescendantOf(gui) then
+local s = d.AbsoluteSize
+if s.X >= 24 and s.X <= 130 and math.abs(s.X - s.Y) <= 8 then
+local green = d.BackgroundTransparency < 0.5 and isGreen(d.BackgroundColor3)
+for _, st in ipairs(d:GetChildren()) do
+if st:IsA("UIStroke") and st.Name ~= "LG_Stroke" and isGreen(st.Color) then green = true end
+end
+if green then return d end
+end
+end
+end
+end
+end
+​local function findIcon()
+local t = findFab()
+if not t then return nil end
+local list = t:GetDescendants()
+table.insert(list, 1, t)
+for , d in ipairs(list) do
+if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.Image ~= "" and d.Name:sub(1, 3) ~= "LG" then
+d.ImageRectOffset, d.ImageRectSize = Vector2.zero, Vector2.zero
+return d
+end
+end
+return t
+end
+​local rawScan = scanTargets
+scanTargets = function(missing)
+local found = rawScan(missing)
+if missing.fab then found.fab = findIcon() end
+return found
+end
+​---------------- 3) View + TP + Bang (ON/OFF + 0.25x / 0.50x / 1x) ----------------
+local target, viewing
+local banging = false
+local bangSpeed = 1 -- 0.25, 0.50, 1
+local bangToken = 0
+​local clappingSound = Instance.new("Sound")
+clappingSound.SoundId = "rbxassetid://9114762281"
+clappingSound.Looped = true
+​local function notify(t)
+pcall(function() StarterGui:SetCore("SendNotification", { Title = "Liquid Glass", Text = t, Duration = 3 }) end)
+end
+local function hum(p) return p and p.Character and p.Character:FindFirstChildOfClass("Humanoid") end
+​local ROBLOX_BTN_BG = Color3.fromRGB(57, 59, 61)
+local ROBLOX_BTN_TXT = Color3.fromRGB(255, 255, 255)
+local ROBLOX_BTN_STROKE = Color3.fromRGB(95, 98, 102)
+local ROBLOX_FONT = Enum.Font.BuilderSansBold
+​local function mkActionBtn(parent, pos, size, textSize)
+local b = new("TextButton", {
+AutoButtonColor = true,
+TextSize = textSize or 17,
+Position = pos,
+Size = size,
+BackgroundTransparency = 0.15,
+BackgroundColor3 = ROBLOX_BTN_BG,
+TextColor3 = ROBLOX_BTN_TXT,
+Font = ROBLOX_FONT,
+BorderSizePixel = 0,
+ZIndex = 20,
+}, parent)
+new("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
+local st = new("UIStroke", {
+Name = "BtnStroke",
+Color = ROBLOX_BTN_STROKE,
+Thickness = 1,
+Transparency = 0.35,
+ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+}, b)
+return b, st
+end
+​local box3 = new("Frame", {
+BackgroundTransparency = 1,
+Size = UDim2.fromOffset(130, 166),
+Visible = false,
+ZIndex = 20,
+}, gui)
+​local viewBtn, viewStroke = mkActionBtn(box3, UDim2.fromOffset(0, 0), UDim2.fromOffset(130, 48), 17)
+local tpBtn, tpStroke     = mkActionBtn(box3, UDim2.fromOffset(0, 54), UDim2.fromOffset(130, 48), 17)
+local bangBtn, bangStroke = mkActionBtn(box3, UDim2.fromOffset(0, 108), UDim2.fromOffset(130, 48), 17)
+tpBtn.Text = "TP"
+​local speedRow = new("Frame", {
+BackgroundTransparency = 1,
+Size = UDim2.fromOffset(130, 26),
+Position = UDim2.fromOffset(0, 160),
+Visible = false,
+ZIndex = 21,
+}, box3)
+​local SPEED_OPTIONS = {
+{ label = "0.25x", mult = 0.25 },
+{ label = "0.50x", mult = 0.50 },
+{ label = "1x",    mult = 1.00 },
+}
+local speedBtns = {}
+for idx, opt in ipairs(SPEED_OPTIONS) do
+local sb, sst = mkActionBtn(
+speedRow,
+UDim2.fromOffset((idx - 1) * 44, 0),
+UDim2.fromOffset(42, 26),
+12
+)
+sb.Text = opt.label
+sb.Activated:Connect(function()
+bangSpeed = opt.mult
+for i, item in ipairs(speedBtns) do
+local active = (i == idx)
+item.btn.BackgroundColor3 = active and Color3.fromRGB(52, 199, 89) or (CFG.Enabled and theme().btn or ROBLOX_BTN_BG)
+item.stroke.Thickness = active and 2 or 1
+item.stroke.Transparency = active and 0.1 or 0.4
+end
+end)
+table.insert(speedBtns, { btn = sb, stroke = sst, mult = opt.mult })
+end
+​local stopBtn, stopStroke = mkActionBtn(gui, UDim2.new(0.5, -80, 0, 90), UDim2.fromOffset(160, 36), 16)
+stopBtn.Visible = false
+​local function refreshSpeedButtonsStyle()
+local th = CFG.Enabled and theme() or nil
+for _, item in ipairs(speedBtns) do
+local active = math.abs(item.mult - bangSpeed) < 0.01
+if active then
+item.btn.BackgroundColor3 = Color3.fromRGB(52, 199, 89)
+item.btn.TextColor3 = Color3.new(1, 1, 1)
+item.stroke.Color = Color3.fromRGB(160, 255, 190)
+item.stroke.Thickness = 2
+item.stroke.Transparency = 0.1
+elseif CFG.Enabled and th then
+item.btn.BackgroundColor3 = th.btn
+item.btn.TextColor3 = th.text
+item.stroke.Color = th.rim
+item.stroke.Thickness = 1
+item.stroke.Transparency = 0.45
+else
+item.btn.BackgroundColor3 = ROBLOX_BTN_BG
+item.btn.TextColor3 = ROBLOX_BTN_TXT
+item.stroke.Color = ROBLOX_BTN_STROKE
+item.stroke.Thickness = 1
+item.stroke.Transparency = 0.45
+end
+end
+end
+​local function refreshActionButtonsVisual()
+local th = CFG.Enabled and theme() or nil
+local f = CFG.Enabled and wantedFace() or nil
+​local function applyBtnLook(btn, stroke, isActiveHighlight, activeColor)
+btn.AutoButtonColor = not CFG.Enabled
+btn.BackgroundTransparency = CFG.Enabled and 0.2 or 0.12
+btn.FontFace = f or Font.fromEnum(ROBLOX_FONT)
+if isActiveHighlight then
+btn.BackgroundColor3 = activeColor
+btn.TextColor3 = Color3.new(1, 1, 1)
+stroke.Color = Color3.new(1, 1, 1)
+stroke.Thickness = 1.5
+stroke.Transparency = 0.2
+elseif CFG.Enabled and th then
+btn.BackgroundColor3 = th.btn
+btn.TextColor3 = th.text
+stroke.Color = th.rim
+stroke.Thickness = 1
+stroke.Transparency = 0.4
+else
+btn.BackgroundColor3 = ROBLOX_BTN_BG
+btn.TextColor3 = ROBLOX_BTN_TXT
+stroke.Color = ROBLOX_BTN_STROKE
+stroke.Thickness = 1
+stroke.Transparency = 0.35
+end
+end
+​local isViewingTarget = (viewing ~= nil and viewing == target)
+applyBtnLook(viewBtn, viewStroke, isViewingTarget, Color3.fromRGB(52, 199, 89))
+applyBtnLook(tpBtn, tpStroke, false)
+applyBtnLook(bangBtn, bangStroke, banging, Color3.fromRGB(220, 60, 75))
+applyBtnLook(stopBtn, stopStroke, true, Color3.fromRGB(210, 55, 65))
+​viewBtn.Text = isViewingTarget and "View: ON" or "View: OFF"
+bangBtn.Text = banging and "Bang: ON" or "Bang: OFF"
+speedRow.Visible = banging
+refreshSpeedButtonsStyle()
+end
+​restorePlayerButtonsToRoblox = function()
+refreshActionButtonsVisual()
+end
+​local function stopView()
+viewing = nil
+stopBtn.Visible = false
+local h = hum(LP)
+if h then workspace.CurrentCamera.CameraSubject = h end
+refreshActionButtonsVisual()
+end
+​stopBang = function()
+banging = false
+bangToken = bangToken + 1
+pcall(function() clappingSound:Stop() end)
+pcall(function() clappingSound.Parent = nil end)
+refreshActionButtonsVisual()
+end
+​local function startBangLoop(plrTarget, token)
+task.spawn(function()
+local distance = 4
+local minDistance = 1
+local forward = true
+​while banging and token == bangToken and alive do
+local myChar = LP.Character
+local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+local tChar = plrTarget and plrTarget.Character
+local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+​if plrTarget and plrTarget.Parent and myRoot and tRoot then
+if not clappingSound.Parent or clappingSound.Parent ~= myRoot then
+clappingSound.Parent = myRoot
+end
+if not clappingSound.IsPlaying then
+pcall(function() clappingSound:Play() end)
+end
+​local targetPos = forward
+and (tRoot.Position - tRoot.CFrame.LookVector * distance)
+or (tRoot.Position - tRoot.CFrame.LookVector * minDistance)
+​local deltaVec = targetPos - myRoot.Position
+local dist = deltaVec.Magnitude
+local stepDist = (bangSpeed * 0.5)
+​local nextPos
+if dist <= stepDist or dist < 0.01 then
+nextPos = targetPos
+forward = not forward
+else
+nextPos = myRoot.Position + deltaVec.Unit * stepDist
+end
+​pcall(function()
+myRoot.CFrame = CFrame.lookAt(nextPos, tRoot.Position)
+end)
+else
+stopBang()
+break
+end
+​RunService.Heartbeat:Wait()
+end
+end)
+end
+​stopBtn.Activated:Connect(stopView)
+​viewBtn.Activated:Connect(function()
+if viewing == target then stopView(); return end
+if not hum(target) then notify("شخصية اللاعب غير محملة"); return end
+viewing = target
+stopBtn.Text = "View: OFF ✕"
+stopBtn.Visible = true
+refreshActionButtonsVisual()
+end)
+​tpBtn.Activated:Connect(function()
+local c = target and target.Character
+if not c or not c:FindFirstChild("HumanoidRootPart") or not LP.Character then
+notify("ما قدرت أوصل لشخصية اللاعب"); return
+end
+stopView()
+LP.Character:PivotTo(c.HumanoidRootPart.CFrame * CFrame.new(0, 0, 4))
+end)
+​bangBtn.Activated:Connect(function()
+if banging then
+stopBang()
+return
+end
+if not target or not target.Parent or not target.Character or not target.Character:FindFirstChild("HumanoidRootPart") then
+notify("شخصية اللاعب غير متاحة")
+return
+end
+if not LP.Character or not LP.Character:FindFirstChild("HumanoidRootPart") then
+notify("شخصيتك غير محملة")
+return
+end
+banging = true
+bangToken = bangToken + 1
+refreshActionButtonsVisual()
+startBangLoop(target, bangToken)
+end)
+​local function shown(o)
+while o and o:IsA("GuiObject") do
+if not o.Visible then return false end
+o = o.Parent
+end
+return o ~= nil and not (o:IsA("ScreenGui") and not o.Enabled)
+end
+​local function findCard()
+for _, d in ipairs(CoreGui:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then
+local t = trim(d.Text):lower()
+if (t == "examine avatar" or t == "report abuse") and shown(d) then
+local p = d.Parent
+for _ = 1, 10 do
+if not p or not p:IsA("GuiObject") then break end
+for _, x in ipairs(p:GetDescendants()) do
+if x:IsA("TextLabel") and x.Text:sub(1, 1) == "@" then
+local plr = Players:FindFirstChild(x.Text:sub(2))
+if plr and plr ~= LP then return p, plr, d end
+end
+end
+p = p.Parent
+end
+end
+end
+end
+end
+​task.spawn(function()
+local card, label
+local wasOn = CFG.Enabled
+while alive do
+if wasOn ~= CFG.Enabled then
+wasOn = CFG.Enabled
+if not wasOn then
+stopView()
+stopBang()
+cleanupAllOverlays()
+restoreFonts()
+restore()
+if customBtn then pcall(function() customBtn:Destroy(); customBtn = nil end) end
+restorePlayerButtonsToRoblox()
+else
+sweepFonts(true)
+markDirty(true)
+reskin()
+syncAll()
+refreshActionButtonsVisual()
+end
+end
+​if not (card and label and label.Parent and shown(label)) then
+card, target, label = findCard()
+end
+​if card then
+local p = card.AbsolutePosition - gui.AbsolutePosition
+local vp = workspace.CurrentCamera.ViewportSize
+box3.Position = UDim2.fromOffset(
+math.min(p.X + card.AbsoluteSize.X + 10, vp.X - 140),
+math.max(70, p.Y + 70)
+)
+refreshActionButtonsVisual()
+end
+box3.Visible = (card ~= nil)
+​if viewing then
+local h = hum(viewing)
+if not viewing.Parent then stopView()
+elseif h then workspace.CurrentCamera.CameraSubject = h end
+end
+​task.wait(0.25)
+end
+end)
+​local oldCleanup = ENV.LG_Cleanup
+ENV.LG_Cleanup = function()
+stopView()
+stopBang()
+oldCleanup()
+end
+syncAll()
+refreshActionButtonsVisual()
+end)()
+​-- تشغيل سكربت الإيموت تلقائياً (مرة واحدة في الجلسة)
+if not ENV.LG_EmoteLoaded then
+ENV.LG_EmoteLoaded = true
+task.spawn(function()
+local ok, err = pcall(function()
+loadstring(game:HttpGet("https://scriptblox.com/raw/Universal-Script-7yd7-I-Emote-Script-48024"))()
+end)
+if not ok then
+ENV.LG_EmoteLoaded = nil
+warn("[LiquidGlass] emote script failed: " .. tostring(err))
+end
+end)
+end
